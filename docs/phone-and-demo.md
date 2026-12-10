@@ -42,6 +42,12 @@ If `adb devices -l` is empty, check the data cable and USB port. `unauthorized` 
 - Open the game, then run `.\.venv\Scripts\python.exe -m workout_controller --phone` from the project directory. Press **C**, step back, and stand in the center for about a second. Omit `--phone` for dry-run.
 - Start the game with the runner in the middle. Press **A** and step back into the calibrated center. The HUD shows `Sent` after a swipe; verify the action on the phone. Disarm with **A** or **Space** before returning to menus. The foreground check cannot tell gameplay from a menu inside Subway Surfers.
 
+### Check responsiveness
+
+1. Use the physical phone screen first. If it responds before the laptop mirror, try `scrcpy --no-control --max-size=1280 --max-fps=30 --no-audio` for a lighter mirror.
+2. Compare the body lane highlight or `Detected` label with the phone's response. If detection is late, improve lighting so the camera can use shorter exposures and keep head and feet visible. Use `--profile-camera` with the preview closed to compare modes.
+3. If detection is quick but the game lags, note the HUD's `frame to dispatch` and `ADB` timings. Try `--swipe-ms 55` for all four directions and use the default 90 ms if any stop registering. These timings end at ADB completion, not the game's reaction; if possible, use a side-view recording of player and physical phone to measure that separately.
+
 ## 3. Live demo
 
 1. **Start a real run.** Show the game alongside the skeleton preview, center both the runner and yourself, and arm.

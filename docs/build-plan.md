@@ -12,7 +12,7 @@ A player can control the unmodified Subway Surfers app using their body. The liv
 
 ## Architecture
 
-1. **Camera and pose:** Use a local Python process with OpenCV for webcam capture and drawing. MediaPipe Tasks Pose Landmarker Lite estimates one pose from live frames. Keep the latest result rather than queueing every frame; carry a monotonic capture timestamp through the detector.
+1. **Camera and pose:** Use a local Python process with OpenCV for webcam capture and drawing. Drain the camera continuously; a separate MediaPipe Pose Landmarker Lite worker analyzes the latest frame, and the HUD draws on the matching source frame. Keep just the latest raw frame and latest pose result; carry a monotonic timestamp from the webcam read through gesture dispatch.
 2. **Movement:** Translate camera landmarks into three body zones and two timestamped vertical gestures. Keep camera and MediaPipe calls out of the gesture logic so fixed landmark sequences can test it.
 3. **Phone output:** Use a selected device and `adb shell input swipe`. Verify the app is in the foreground, keep at most one swipe in flight, and discard stale gestures. Advance the runner-lane estimate only after ADB accepts a lateral swipe. Do not treat that as proof that the game acted.
 4. **HUD:** Show the skeleton, body lane, pose status, last swipe, and arming status. Dry-run never sends phone input. Use the phone display directly or mirror it; the mirror is never an input dependency.
@@ -42,4 +42,4 @@ Use the [milestone checklist](milestones.md) for phase order, exit checks, and f
 - [Official Subway Surfers controls](https://sybo.helpshift.com/hc/en/5-subway-surfers/faq/205-basics/)
 - [Android Debug Bridge](https://developer.android.com/tools/adb)
 - [MediaPipe Tasks setup for Python](https://developers.google.com/edge/mediapipe/solutions/setup_python) and [Pose Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker/python)
-- The laptop runs Windows and Python 3.14.7. All four manual USB swipes passed on the Galaxy A52; see the [runbook](phone-and-demo.md#1-prove-a-swipe-on-the-physical-phone) for exact commands. ADB is installed in the Windows Android SDK but not on PATH. The preview defaults to camera-only dry-run; `--phone` enables output after explicit arming. Live control still needs a player test. scrcpy is optional and was not on PATH when checked.
+- The laptop runs Windows and Python 3.14.7. All four manual USB swipes passed on the Galaxy A52; see the [runbook](phone-and-demo.md#1-prove-a-swipe-on-the-physical-phone) for exact commands. ADB is installed in the Windows Android SDK but not on PATH. The preview defaults to camera-only dry-run; `--phone` enables output after explicit arming. Live responsiveness still needs a player retest. scrcpy is optional.

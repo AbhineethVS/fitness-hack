@@ -1,11 +1,13 @@
 """Use ADB to send swipes to one explicitly armed Android device."""
 
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
 from shutil import which
 import subprocess
+from time import monotonic
 
 from .gestures import Swipe
 
@@ -17,6 +19,13 @@ REFERENCE_SWIPE = {
     Swipe.UP: (540, 1350, 540, 850),
 }
 MAX_SWIPE_AGE = 0.22
+DEFAULT_SWIPE_MS = 90
+
+
+@dataclass(frozen=True)
+class SwipeTiming:
+    capture_to_dispatch: float
+    adb: float
 
 
 def find_adb(explicit: str | None) -> str:
@@ -74,11 +83,12 @@ def screen_size(output: str) -> tuple[int, int]:
 
 
 class Android:
-    def __init__(self, executable: str, serial: str, size: tuple[int, int]):
+    def __init__(self, executable: str, serial: str, size: tuple[int, int], *, swipe_ms: int = DEFAULT_SWIPE_MS):
         self.executable, self.serial, self.size = executable, serial, size
+        self.swipe_ms = swipe_ms
 
     @classmethod
-    def connect(cls, executable: str, requested: str | None) -> "Android":
+    def connect(cls, executable: str, requested: str | None, *, swipe_ms: int = DEFAULT_SWIPE_MS) -> "Android":
         listing = adb_command(executable, "devices", "-l")
         if listing.returncode:
             raise RuntimeError("ADB could not list Android devices.")
@@ -86,7 +96,7 @@ class Android:
         display = adb_command(executable, "-s", serial, "shell", "wm", "size")
         if display.returncode:
             raise RuntimeError("ADB could not read the phone's display size.")
-        return cls(executable, serial, screen_size(display.stdout))
+        return cls(executable, serial, screen_size(display.stdout), swipe_ms=swipe_ms)
 
     def _checked_command(self, command: str) -> None:
         result = adb_command(
@@ -106,17 +116,19 @@ class Android:
         x1, y1, x2, y2 = REFERENCE_SWIPE[gesture]
         points = (round(x1 * width / 1080), round(y1 * height / 2400),
                   round(x2 * width / 1080), round(y2 * height / 2400))
-        self._checked_command(f"input swipe {' '.join(map(str, points))} 90")
+        self._checked_command(f"input swipe {' '.join(map(str, points))} {self.swipe_ms}")
 
 
 class PhoneLink:
     """Run one ADB operation at a time; don't queue movements or re-arm implicitly."""
 
-    def __init__(self, android: Android):
+    def __init__(self, android: Android, *, clock=monotonic):
         self.android = android
+        self._clock = clock
         self.armed = False
         self.status = "USB ready. Start a centered run and press A after calibration."
         self.last_sent: Swipe | None = None
+        self.last_timing: SwipeTiming | None = None
         self._executor = ThreadPoolExecutor(max_workers=1)
         self._pending: Future | None = None
         self._kind: str | None = None
@@ -125,14 +137,21 @@ class PhoneLink:
         self._submitted_generation = 0
         self._last_request = float("-inf")
 
-    def _submit(self, kind: str, now: float, gesture: Swipe | None = None) -> None:
+    def _timed_swipe(self, gesture: Swipe, captured: float) -> SwipeTiming | None:
+        started = self._clock()
+        if not 0 <= started - captured <= MAX_SWIPE_AGE:
+            return None
+        self.android.swipe(gesture)
+        return SwipeTiming(started - captured, self._clock() - started)
+
+    def _submit(self, kind: str, now: float, gesture: Swipe | None = None, captured: float = 0.0) -> None:
         self._kind, self._gesture = kind, gesture
         self._submitted_generation = self._generation
         self._last_request = now
         if gesture is None:
             self._pending = self._executor.submit(self.android.check_game)
         else:
-            self._pending = self._executor.submit(self.android.swipe, gesture)
+            self._pending = self._executor.submit(self._timed_swipe, gesture, captured)
 
     @property
     def arming(self) -> bool:
@@ -164,22 +183,24 @@ class PhoneLink:
         if self._submitted_generation != self._generation:
             return
         try:
-            pending.result()
+            timing = pending.result()
         except RuntimeError as error:
             self.disarm(str(error))
             return
         if kind == "arm":
             self.armed = True
             self.last_sent = None
+            self.last_timing = None
             self.status = "ARMED | A disarms"
-        elif kind == "swipe":
+        elif kind == "swipe" and timing is not None:
             self.last_sent = gesture
+            self.last_timing = timing
             return gesture
         return None
 
     def send(self, gesture: Swipe, captured: float, now: float) -> bool:
         if self.armed and self._pending is None and 0 <= now - captured <= MAX_SWIPE_AGE:
-            self._submit("swipe", now, gesture)
+            self._submit("swipe", now, gesture, captured)
             return True
         return False
 

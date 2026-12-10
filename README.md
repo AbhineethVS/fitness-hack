@@ -2,14 +2,14 @@
 
 Play the regular Android version of Subway Surfers with your body. A Windows laptop webcam reads your movements and sends swipe gestures to your phone over USB. Move between **left, center, and right**; **squat** to roll and **jump** to jump. No jogging or pace calibration is required.
 
-**Status:** all four manual USB swipes passed on the Galaxy A52. The prototype now has a live skeleton, a camera-only dry-run, and Android output. The first live body-to-game run is still to be verified.
+**Status:** all four manual USB swipes passed on the Galaxy A52. Live body input has reached the game; responsiveness and the full gesture sequence still need a live retest.
 
 ## What controls what
 
 - **Subway Surfers** owns its music, runner, obstacles, swipe handling, and in-game score. The project does not modify the Android app or ship any of its assets.
 - **The laptop controller** draws the skeleton and translates body positions into relative swipes. It estimates the runner's current lane from successful commands; it does not read the game's lane.
 - **Stand in the middle to calibrate.** After a crash, manual swipe, or lane mismatch, put the runner and yourself back in the middle before arming again.
-- **Mirror the phone if useful.** The game can stay on the phone or be shown next to the Chase Meter on the laptop. Mirroring is not required for control.
+- **Mirror the phone if useful.** The game can stay on the phone or be shown next to the skeleton preview. Mirroring is not required for control.
 
 ## Run the controller
 
@@ -34,6 +34,13 @@ Connect and unlock the Android phone, accept USB debugging, and open Subway Surf
 3. Use **A** or **Space** to disarm, or **Q** to quit. Center yourself and the runner before re-arming. The controller checks Android foreground focus, but cannot distinguish a live run from a menu inside Subway Surfers.
 
 Use `--no-jump` to disable jumps, `--serial` to select among multiple devices, or `--check-phone` to check the connection and foreground game without sending input.
+
+### If controls feel delayed
+
+- Try a few moves while looking at the **phone itself** to rule out mirror delay. Face a light source so the webcam can use a shorter exposure.
+- Watch **Detected**, **Sent**, and the timing row. `Frame to pose` starts when OpenCV returns a frame. The last swipe breaks down frame-to-dispatch and the ADB round trip; neither measures when the runner reacts or how long it took to start the gesture.
+- Try `--swipe-ms 55` for shorter swipes; return to the default `90` if the game misses any.
+- Run `--profile-camera` with the preview closed to compare camera and pose update rates. You can compare `--camera-backend msmf` against the default Windows DirectShow path. A higher camera read rate doesn't necessarily mean more distinct frames or faster pose updates.
 
 ### Try the camera-only preview
 

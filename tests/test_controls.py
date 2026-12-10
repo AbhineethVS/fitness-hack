@@ -37,6 +37,19 @@ class GestureTests(unittest.TestCase):
             detected += self.feed(replace(STANDING, hip_y=0.53 + 0.004 * i))
         self.assertEqual(detected, [Swipe.DOWN])
 
+    def test_quick_grounded_descent_fires_early_once(self):
+        self.feed(STANDING, 5)
+        shallow = replace(STANDING, hip_y=0.56)
+        early = replace(STANDING, hip_y=0.575)
+        self.assertEqual(self.feed(shallow), [])
+        self.assertEqual(self.feed(early), [Swipe.DOWN])
+        self.assertEqual(self.feed(early, 10), [])
+
+    def test_isolated_shallow_dip_does_not_trigger_early_squat(self):
+        self.feed(STANDING, 5)
+        self.assertEqual(self.feed(replace(STANDING, hip_y=0.575)), [])
+        self.assertEqual(self.feed(STANDING, 5), [])
+
     def test_jump_fires_once_without_misreading_landing_as_duck(self):
         self.feed(STANDING, 10)
         jumping = replace(STANDING, hip_y=0.49, left_ankle_y=0.80, right_ankle_y=0.81)
@@ -105,6 +118,14 @@ class LaneTests(unittest.TestCase):
         self.assertIsNone(toward(estimated, Lane.CENTER))
         self.assertEqual(after_swipe(estimated, Swipe.DOWN), estimated)
 
+    def test_two_camera_frames_confirm_a_lane_without_waiting_for_a_third(self):
+        lanes = Lanes(STANDING)
+        left = replace(STANDING, hip_x=-0.12)
+        self.assertEqual(lanes.observe(left, 1.0), Lane.CENTER)
+        self.assertEqual(lanes.observe(STANDING, 1.034), Lane.CENTER)
+        self.assertEqual(lanes.observe(left, 1.068), Lane.CENTER)
+        self.assertEqual(lanes.observe(left, 1.102), Lane.LEFT)
+
 
 class AndroidTests(unittest.TestCase):
     def test_device_selection_rejects_ambiguous_or_unauthorized_devices(self):
@@ -128,6 +149,14 @@ class AndroidTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 42)
             with self.assertRaisesRegex(RuntimeError, "not in front"):
                 adapter.swipe(Swipe.RIGHT)
+
+    def test_shorter_swipe_uses_same_focus_gate(self):
+        adapter = Android("adb", "TEST", (1080, 2400), swipe_ms=55)
+        with patch("workout_controller.android.adb_command", return_value=subprocess.CompletedProcess([], 0)) as run:
+            adapter.swipe(Swipe.UP)
+        command = run.call_args.args[-1]
+        self.assertIn("com[.]kiloo[.]subwaysurf/", command)
+        self.assertIn("then input swipe 540 1350 540 850 55; else exit 42", command)
 
 
 class ManualExecutor:
@@ -156,8 +185,9 @@ class LinkTests(unittest.TestCase):
     def setUp(self):
         self.android = Mock(spec=Android)
         self.executor = ManualExecutor()
+        self.now = 0.0
         with patch("workout_controller.android.ThreadPoolExecutor", return_value=self.executor):
-            self.link = PhoneLink(self.android)
+            self.link = PhoneLink(self.android, clock=lambda: self.now)
 
     def arm(self):
         self.link.toggle(0.0)
@@ -174,11 +204,25 @@ class LinkTests(unittest.TestCase):
         self.link.send(Swipe.LEFT, 0.5, 0.55)
         self.link.send(Swipe.DOWN, 0.6, 0.62)  # Previous swipe still pending.
         self.assertEqual(len(self.executor.jobs), 1)
+        self.now = 0.56
+        self.android.swipe.side_effect = lambda _: setattr(self, "now", 0.75)
         self.executor.complete()
         self.assertEqual(self.link.update(), Swipe.LEFT)
         self.assertIsNone(self.link.update())
         self.android.swipe.assert_called_once_with(Swipe.LEFT)
         self.assertEqual(self.link.last_sent, Swipe.LEFT)
+        self.assertAlmostEqual(self.link.last_timing.capture_to_dispatch, 0.06)
+        self.assertAlmostEqual(self.link.last_timing.adb, 0.19)
+
+    def test_pose_expiring_before_worker_dispatch_is_never_sent(self):
+        self.arm()
+        self.assertTrue(self.link.send(Swipe.LEFT, 0.5, 0.55))
+        self.now = 0.8
+        self.executor.complete()
+        self.assertIsNone(self.link.update())
+        self.assertTrue(self.link.armed)
+        self.android.swipe.assert_not_called()
+        self.assertIsNone(self.link.last_timing)
 
     def test_disarm_discards_pending_swipe(self):
         self.arm()

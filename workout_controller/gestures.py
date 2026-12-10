@@ -63,6 +63,7 @@ class Lanes:
 
     ENTER = 0.48
     RETURN = 0.32
+    CONFIRM = 0.03
 
     def __init__(self, neutral: Motion):
         self.neutral = neutral
@@ -96,7 +97,7 @@ class Lanes:
             candidate = Lane.CENTER
         if self._candidate != candidate:
             self._candidate, self._since = candidate, now
-        elif now >= self._since + 0.07:
+        elif now >= self._since + self.CONFIRM:
             self.current = candidate
         return self.current
 
@@ -152,7 +153,11 @@ class Gestures:
             return None
 
         action = None
-        if not self._vertical_locked and grounded and hip_drop >= 0.26:
+        # A clear descent can fire before the deeper threshold used for a slow squat.
+        descending = motion.hip_y - previous.hip_y >= 0.08 * scale
+        prior_drop = (self._history[-2][1].hip_y - self.neutral.hip_y) / scale
+        early_squat = hip_drop >= 0.20 and prior_drop >= 0.12 and descending
+        if not self._vertical_locked and grounded and (hip_drop >= 0.26 or early_squat):
             action = Swipe.DOWN
         elif (
             self.jump and not self._vertical_locked and hip_drop <= -0.14
