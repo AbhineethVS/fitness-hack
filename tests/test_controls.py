@@ -1,0 +1,162 @@
+from concurrent.futures import Future
+from dataclasses import replace
+import subprocess
+import unittest
+from unittest.mock import Mock, patch
+
+from workout_controller.android import Android, PhoneLink, screen_size, select_device
+from workout_controller.gestures import Gestures, Motion, Swipe
+
+STANDING = Motion(0.0, 0.53, 0.87, 0.87, 0.20)
+
+
+class GestureTests(unittest.TestCase):
+    def setUp(self):
+        self.detector = Gestures(STANDING)
+        self.frame = 0
+
+    def feed(self, motion, frames=1):
+        actions = []
+        for _ in range(frames):
+            self.frame += 1
+            action = self.detector.observe(motion, self.frame / 25)
+            if action is not None:
+                actions.append(action)
+        return actions
+
+    def test_sidestep_fires_once_and_rearms_at_new_position(self):
+        self.feed(STANDING, 10)
+        left = replace(STANDING, hip_x=-0.11)
+        actions = self.feed(replace(STANDING, hip_x=-0.04)) + self.feed(left, 15)
+        self.assertEqual(actions, [Swipe.LEFT])
+        actions = self.feed(replace(STANDING, hip_x=-0.06)) + self.feed(STANDING, 15)
+        self.assertEqual(actions, [Swipe.RIGHT])
+
+    def test_duck_fires_on_descent_only(self):
+        self.feed(STANDING, 10)
+        self.assertEqual(self.feed(replace(STANDING, hip_y=0.61), 20), [Swipe.DOWN])
+        self.assertEqual(self.feed(STANDING, 14), [])
+        self.assertEqual(self.feed(replace(STANDING, hip_y=0.61), 15), [Swipe.DOWN])
+
+    def test_jump_fires_once_without_misreading_landing_as_duck(self):
+        self.feed(STANDING, 10)
+        jumping = replace(STANDING, hip_y=0.49, left_ankle_y=0.80, right_ankle_y=0.81)
+        self.assertEqual(self.feed(jumping, 5), [Swipe.UP])
+        self.assertEqual(self.feed(replace(STANDING, hip_y=0.59), 4), [])
+        self.assertEqual(self.feed(STANDING, 15), [])
+
+    def test_jump_can_be_disabled(self):
+        self.detector = Gestures(STANDING, jump=False)
+        self.feed(STANDING, 10)
+        jumping = replace(STANDING, hip_y=0.49, left_ankle_y=0.80, right_ankle_y=0.81)
+        self.assertEqual(self.feed(jumping, 8), [])
+
+    def test_marching_does_not_send_swipes(self):
+        for _ in range(10):
+            self.assertEqual(self.feed(replace(STANDING, hip_y=0.51, left_ankle_y=0.76), 6), [])
+            self.assertEqual(self.feed(STANDING, 6), [])
+            self.assertEqual(self.feed(replace(STANDING, hip_y=0.51, right_ankle_y=0.76), 6), [])
+            self.assertEqual(self.feed(STANDING, 6), [])
+
+    def test_tracking_gap_does_not_turn_reacquisition_into_a_swipe(self):
+        self.feed(STANDING, 10)
+        self.frame += 20
+        self.assertEqual(self.feed(replace(STANDING, hip_x=0.25), 6), [])
+
+
+class AndroidTests(unittest.TestCase):
+    def test_device_selection_rejects_ambiguous_or_unauthorized_devices(self):
+        self.assertEqual(select_device("A device model:phone\n", None), "A")
+        self.assertEqual(select_device("A device\nB device\n", "B"), "B")
+        with self.assertRaisesRegex(RuntimeError, "Multiple"):
+            select_device("A device\nB device\n", None)
+        with self.assertRaisesRegex(RuntimeError, "allow USB debugging"):
+            select_device("A unauthorized\n", None)
+
+    def test_swipe_scales_and_checks_foreground_in_same_command(self):
+        size = screen_size("Physical size: 1080x2400\nOverride size: 540x1200\n")
+        adapter = Android("adb", "TEST", size)
+        with patch("workout_controller.android.adb_command") as run:
+            run.return_value = subprocess.CompletedProcess([], 0)
+            adapter.swipe(Swipe.LEFT)
+            executable, flag, serial, shell, command = run.call_args.args
+            self.assertEqual((executable, flag, serial, shell), ("adb", "-s", "TEST", "shell"))
+            self.assertIn("com[.]kiloo[.]subwaysurf/", command)
+            self.assertIn("then input swipe 380 600 160 600 90; else exit 42", command)
+            run.return_value = subprocess.CompletedProcess([], 42)
+            with self.assertRaisesRegex(RuntimeError, "not in front"):
+                adapter.swipe(Swipe.RIGHT)
+
+
+class ManualExecutor:
+    def __init__(self):
+        self.jobs = []
+
+    def submit(self, fn, *args):
+        future = Future()
+        self.jobs.append((future, fn, args))
+        return future
+
+    def complete(self):
+        future, fn, args = self.jobs.pop(0)
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            future.set_result(fn(*args))
+        except RuntimeError as error:
+            future.set_exception(error)
+
+    def shutdown(self, **_kwargs):
+        pass
+
+
+class LinkTests(unittest.TestCase):
+    def setUp(self):
+        self.android = Mock(spec=Android)
+        self.executor = ManualExecutor()
+        with patch("workout_controller.android.ThreadPoolExecutor", return_value=self.executor):
+            self.link = PhoneLink(self.android)
+
+    def arm(self):
+        self.link.toggle(0.0)
+        self.assertFalse(self.link.armed)
+        self.executor.complete()
+        self.link.update()
+        self.assertTrue(self.link.armed)
+
+    def test_fresh_arm_single_swipe_and_no_backlog(self):
+        self.link.send(Swipe.LEFT, 0, 0)
+        self.assertEqual(len(self.executor.jobs), 0)
+        self.arm()
+        self.link.send(Swipe.RIGHT, 0, 0.4)  # Stale pose result.
+        self.link.send(Swipe.LEFT, 0.5, 0.55)
+        self.link.send(Swipe.DOWN, 0.6, 0.62)  # Previous swipe still pending.
+        self.assertEqual(len(self.executor.jobs), 1)
+        self.executor.complete()
+        self.link.update()
+        self.android.swipe.assert_called_once_with(Swipe.LEFT)
+        self.assertEqual(self.link.last_sent, Swipe.LEFT)
+
+    def test_disarm_discards_pending_swipe(self):
+        self.arm()
+        self.link.send(Swipe.LEFT, 0.1, 0.15)
+        self.link.disarm("Paused")
+        self.executor.complete()
+        self.link.update()
+        self.android.swipe.assert_not_called()
+        self.assertFalse(self.link.armed)
+
+    def test_failed_monitor_does_not_rearm_on_its_own(self):
+        self.arm()
+        self.android.check_game.side_effect = RuntimeError("Cable disconnected")
+        self.link.monitor(2.0)
+        self.executor.complete()
+        self.link.update()
+        self.assertFalse(self.link.armed)
+        self.assertEqual(self.link.status, "Cable disconnected")
+        self.link.monitor(4.0)
+        self.assertEqual(len(self.executor.jobs), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

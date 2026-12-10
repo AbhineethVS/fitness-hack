@@ -32,6 +32,33 @@ class Phase(StrEnum):
     CAUGHT = "caught"
 
 
+class FramingGate:
+    """Wait for a solo player to step away from the laptop after pressing a key."""
+
+    def __init__(self) -> None:
+        self.started: float | None = None
+        self.visible_since: float | None = None
+
+    def start(self, now: float) -> None:
+        self.started = now
+        self.visible_since = None
+
+    def poll(self, now: float, visible: bool) -> str:
+        if self.started is None:
+            return "idle"
+        if now >= self.started + 12:
+            self.started = None
+            return "expired"
+        if not visible:
+            self.visible_since = None
+        elif self.visible_since is None:
+            self.visible_since = now
+        elif now >= self.visible_since + 0.55:
+            self.started = None
+            return "ready"
+        return "waiting"
+
+
 class Strides:
     def __init__(self, neutral: PoseSample):
         self.neutral = neutral
@@ -153,7 +180,7 @@ class Chase:
         self._neutral_samples.clear()
         self._strides = None
 
-    def _pause(self, message: str) -> None:
+    def pause(self, message: str) -> None:
         self.phase = Phase.PAUSED
         self.message = message
         self.current_pace = 0.0
@@ -165,7 +192,7 @@ class Chase:
         if now - last_seen < PAUSE_AFTER:
             return
         if self.phase is Phase.LIVE:
-            self._pause("Tracking lost. Step into frame and press SPACE to resume.")
+            self.pause("Tracking lost. Step into frame and resume when ready.")
         elif self.phase in (Phase.STAND, Phase.MARCH):
             self._retry_calibration("Tracking lost during calibration. Press C to retry.")
 
@@ -178,7 +205,7 @@ class Chase:
 
     def toggle(self, now: float) -> None:
         if self.phase is Phase.LIVE:
-            self._pause("Paused. Press SPACE to resume.")
+            self.pause("Paused. Press SPACE to resume.")
         elif self.phase in (Phase.PAUSED, Phase.CAUGHT) and self.neutral is not None:
             if not self.has_pose(now):
                 self.message = "Step back into frame before resuming."

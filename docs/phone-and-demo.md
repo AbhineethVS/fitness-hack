@@ -1,6 +1,6 @@
 # Android setup and demo runbook
 
-**Verified:** All four manual USB swipes worked on a Galaxy A52 (`1080x2400` portrait) using the coordinates and 90 ms duration below. The camera-only preview does not send game inputs.
+**Verified:** All four manual USB swipes worked on a Galaxy A52 (`1080x2400` portrait) using the coordinates and 90 ms duration below. Live webcam-to-phone control still needs a player test.
 
 ## 1. Prove a swipe on the physical phone
 
@@ -39,8 +39,8 @@ If `adb devices -l` is empty, check the data cable and USB port. `unauthorized` 
 
 - Place the laptop so the webcam can see the player's head through feet during both a march and a lateral step. Check that the player is still in frame while ducking.
 - As an optional presentation step, use [scrcpy](https://github.com/Genymobile/scrcpy) to mirror the same phone next to the laptop's Chase Meter. If mirroring fails, use the phone screen directly; mirroring isn't how control signals are delivered.
-- Test neutral stance and left/right calibration. Set a comfortable baseline with several seconds of marching. During the first practice run, keep the controller in dry-run and verify expected events before routing them to Android.
-- Start the phone run manually, then explicitly arm the companion controller. Disarm before switching apps, restarting the game, or returning to its menus. The MVP cannot tell a live game from another screen inside the same app.
+- Open the game, then run `.\.venv\Scripts\python.exe -m workout_controller --phone` in PowerShell from the project directory. Verify the skeleton is aligned and calibrate with **C**. Use the same command without `--phone` for optional dry-run diagnostics.
+- Let calibration finish before starting a game. Start the phone run manually, then press **A** in the controller window to arm. A successful swipe is shown as `Sent` in the HUD; verify the action on the phone itself. Use **A** or **Space** to disarm before returning to menus. The controller checks Android foreground focus, but cannot distinguish a live run from a menu inside Subway Surfers.
 
 ## 3. Live demo
 

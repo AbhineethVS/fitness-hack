@@ -1,6 +1,6 @@
 import unittest
 
-from workout_controller.cadence import Chase, Phase, PoseSample, Strides
+from workout_controller.cadence import Chase, FramingGate, Phase, PoseSample, Strides
 
 STANDING = PoseSample(0.7, 0.7, 1.6, 1.6)
 LEFT = PoseSample(0.4, 0.7, 1.4, 1.6)
@@ -56,6 +56,24 @@ class StrideTests(unittest.TestCase):
         self.assertTrue(steps.observe(LEFT, 0.0))
         self.assertGreater(steps.pace(0.5), 0)
         self.assertEqual(steps.pace(2.5), 0)
+
+
+class FramingGateTests(unittest.TestCase):
+    def test_waits_for_solo_player_to_step_back_and_settle(self):
+        gate = FramingGate()
+        gate.start(0.0)
+        self.assertEqual(gate.poll(2.0, False), "waiting")
+        self.assertEqual(gate.poll(3.0, True), "waiting")
+        self.assertEqual(gate.poll(3.1, False), "waiting")
+        self.assertEqual(gate.poll(4.0, True), "waiting")
+        self.assertEqual(gate.poll(4.6, True), "ready")
+        self.assertEqual(gate.poll(5.0, True), "idle")
+
+    def test_expired_request_stays_off(self):
+        gate = FramingGate()
+        gate.start(0.0)
+        self.assertEqual(gate.poll(12.0, False), "expired")
+        self.assertEqual(gate.poll(13.0, True), "idle")
 
 
 class ChaseTests(unittest.TestCase):
