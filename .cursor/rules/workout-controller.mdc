@@ -1,0 +1,14 @@
+---
+description: Project-wide scope, workout logic, and Android input boundaries for the Subway Surfers prototype
+alwaysApply: true
+---
+
+# Workout controller rules
+
+- Read [the build plan](../../docs/build-plan.md) before changing scope. The MVP controls an unmodified Android game and owns a separate workout round. Never present the companion Chase Meter or its result as the game's guard, speed, score, or state.
+- Keep camera capture, gesture classification, workout/session logic, and Android output separate. Gesture and session tests must work with landmark fixtures or scripted events and a fake clock, with no camera or phone.
+- Use monotonic timestamps and process recent motion only. A left step produces one relative left swipe, not an absolute lane selection. A duck emits once on descent, not continuously while held. Never emit directional swipes from ongoing cadence events.
+- Send swipes only when explicitly armed for a selected device and the user has confirmed a live game run. Keep dry-run output available. Disarm on rest, round end, pause, disconnect, or sustained tracking loss. Clear pending input and never replay it after recovery.
+- Pace is relative to comfortable calibrated movement. Freeze or suspend scoring when tracking is unreliable; don't treat missing pose data as inactivity. Describe detection as observable movement, not fitness or form assessment.
+- Keep camera frames local by default. Don't ship game binaries, artwork, or music. Record only the non-video diagnostics needed to tune latency and gestures unless the user chooses to record a demo.
+- Prove basic Android swipes on the phone before relying on CV. Label simulated output in tests and demos; don't claim phone behavior was verified from mock output or a successful command alone.
