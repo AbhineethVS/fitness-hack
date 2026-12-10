@@ -1,19 +1,21 @@
 # Milestones
 
-**Current phase: 1 — Prove phone control.** The first physical-phone check passed: a USB swipe made the runner jump. Left, right, and down still need verification. The hour ranges are timeboxes, not promises: move on when the exit check passes, and use the fallback if a timebox runs out.
+**Current phase: 2 — Prove movement tracking.** All four manual phone swipes passed. The local webcam preview and simulated pace tests are implemented; live march/stop/resume trials are still open. The hour ranges are timeboxes, not promises: move on when the exit check passes, and use the fallback if a timebox runs out.
 
 ## 1. Prove phone control · hours 0–1
 
 - [x] Locate Android Platform Tools, connect the phone over USB, and confirm the authorized device appears in `adb devices -l`.
 - [x] Start a real run and visibly jump via the [manual up swipe](phone-and-demo.md#1-prove-a-swipe-on-the-physical-phone).
-- [ ] Visibly change lanes left and right and roll via the remaining manual swipe commands. Record the working coordinates and duration.
+- [x] Visibly change lanes left and right and roll via the remaining manual swipe commands. The [runbook](phone-and-demo.md#1-prove-a-swipe-on-the-physical-phone) records the working coordinates and duration.
 - **Exit check:** An intentional left, right, and down command each visibly causes the expected action on the phone. Record the result of the up-swipe test separately; webcam jump detection is optional.
 - **If blocked:** Debug USB authorization, screen coordinates, or the game state. Continue with dry-run if needed, but leave the real-device milestone open.
 
 ## 2. Prove movement tracking · hours 1–3
 
-- [ ] Open the laptop camera; verify that hips, knees, and feet stay visible during a duck and a sidestep.
-- [ ] Calibrate neutral stance and comfortable marching cadence. Show pose status and pace without connecting them to the phone yet.
+- [x] Open the laptop camera and feed a real `640x480` frame through the live pose model.
+- [ ] Verify on the live preview that hips, knees, and feet stay visible during a duck and a sidestep.
+- [x] Implement neutral stance and comfortable cadence calibration, pose status, and a camera-only Chase Meter. See [preview setup](../README.md#try-the-camera-only-preview).
+- [x] Verify cadence, meter drain and recovery, and tracking-loss behavior with scripted input sequences.
 - [ ] Run three march → stop → march trials. Verify that standing still and waving arms don't register as steady cadence.
 - **Exit check:** Pace responds to all three stop/resume trials without mistaking arm motion for steps. Leaving the camera frame shows tracking loss instead of reporting that the player is still.
 - **If blocked:** Demo a comfortable march rather than trying to distinguish running speeds; adjust camera framing before adding more detectors.

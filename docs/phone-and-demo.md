@@ -1,6 +1,6 @@
 # Android setup and demo runbook
 
-**Verified:** A manual upward swipe over USB made the runner jump on a Galaxy A52 (`1080x2400` portrait). The working command used `540 1350 540 850 90`, as shown below. The other directions and webcam control are not yet verified.
+**Verified:** All four manual USB swipes worked on a Galaxy A52 (`1080x2400` portrait) using the coordinates and 90 ms duration below. The camera-only preview does not send game inputs.
 
 ## 1. Prove a swipe on the physical phone
 
