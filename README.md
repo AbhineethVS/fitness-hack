@@ -2,7 +2,7 @@
 
 Play the regular Android version of Subway Surfers with your body. A Windows laptop webcam reads your movements and sends swipe gestures to your phone over USB. A separate **Chase Meter** gives you a reason to keep jogging or marching in place: hold your pace to stay ahead, slow down and the guard closes in, or recover before the meter runs out.
 
-**Status:** planning only. No controller, phone integration, or workout tracking has been implemented or tested yet.
+**Status:** manual USB control verified for one upward swipe: the runner jumped on the physical phone. The remaining directions, webcam controller, and workout tracking are still unverified.
 
 ## What controls what
 
@@ -18,4 +18,4 @@ Play the regular Android version of Subway Surfers with your body. A Windows lap
 - [Phone setup and demo runbook](docs/phone-and-demo.md): Android swipe smoke test, practical setup, and the live demo sequence.
 - [Project rules](.cursor/rules/workout-controller.mdc): persistent implementation guidance for Grok Build.
 
-The first implementation checkpoint is to send a manual swipe over USB and verify that the runner responds on the actual phone. This is an unofficial prototype, not a feature or integration from SYBO.
+Next checkpoint: verify manual left, right, and down swipes. This is an unofficial prototype, not a feature or integration from SYBO.

@@ -1,14 +1,17 @@
 # Android setup and demo runbook
 
-These are planned checks, not results from an already working build.
+**Verified:** A manual upward swipe over USB made the runner jump on a Galaxy A52 (`1080x2400` portrait). The working command used `540 1350 540 850 90`, as shown below. The other directions and webcam control are not yet verified.
 
 ## 1. Prove a swipe on the physical phone
 
-You need an Android phone with the regular Subway Surfers app installed, a USB data cable, and the laptop that will run CV. Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) and either put `adb` on PATH or run it from its install folder. Enable USB debugging in Android Developer options, connect the unlocked phone, and accept its laptop authorization prompt. Root is not required.
+You need an Android phone with the regular Subway Surfers app installed, a USB data cable, and the laptop that will run CV. Use the existing [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) installation, or install it if missing. Enable USB debugging in Android Developer options, connect the unlocked phone, and accept its laptop authorization prompt. Root is not required.
 
 In PowerShell:
 
 ```powershell
+# Only needed if adb isn't on PATH and you use the default Windows SDK location:
+Set-Alias -Name adb -Value "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+
 adb devices -l
 $serial = 'REPLACE_WITH_YOUR_PHONE_SERIAL'
 adb -s $serial shell wm size

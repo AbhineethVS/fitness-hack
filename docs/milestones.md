@@ -1,11 +1,12 @@
 # Milestones
 
-**Current phase: 1 — Prove phone control.** The project has planning docs. No physical-phone or CV checks have passed yet. The hour ranges are timeboxes, not promises: move on when the exit check passes, and use the fallback if a timebox runs out.
+**Current phase: 1 — Prove phone control.** The first physical-phone check passed: a USB swipe made the runner jump. Left, right, and down still need verification. The hour ranges are timeboxes, not promises: move on when the exit check passes, and use the fallback if a timebox runs out.
 
 ## 1. Prove phone control · hours 0–1
 
-- [ ] Install Android Platform Tools, connect the phone over USB, and confirm the authorized device appears in `adb devices -l`.
-- [ ] Start an actual run and make the runner jump, roll, and change lanes via the [manual swipe commands](phone-and-demo.md#1-prove-a-swipe-on-the-physical-phone). Record the working coordinates and duration.
+- [x] Locate Android Platform Tools, connect the phone over USB, and confirm the authorized device appears in `adb devices -l`.
+- [x] Start a real run and visibly jump via the [manual up swipe](phone-and-demo.md#1-prove-a-swipe-on-the-physical-phone).
+- [ ] Visibly change lanes left and right and roll via the remaining manual swipe commands. Record the working coordinates and duration.
 - **Exit check:** An intentional left, right, and down command each visibly causes the expected action on the phone. Record the result of the up-swipe test separately; webcam jump detection is optional.
 - **If blocked:** Debug USB authorization, screen coordinates, or the game state. Continue with dry-run if needed, but leave the real-device milestone open.
 
