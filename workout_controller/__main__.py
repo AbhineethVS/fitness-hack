@@ -1,4 +1,4 @@
-"""Preview the workout locally, or control Subway Surfers on an Android phone."""
+"""Preview body controls locally, or play Subway Surfers on an Android phone."""
 
 import argparse
 from dataclasses import dataclass
@@ -11,20 +11,19 @@ from time import monotonic
 import cv2
 import mediapipe as mp
 
-from .android import Android, PhoneLink, find_adb
-from .cadence import Chase, FramingGate, MIN_CALIBRATION_STEPS, Phase, PoseSample, STALE_AFTER, STAND_SECONDS
-from .gestures import Gestures, Motion, Swipe
+from .android import Android, MAX_SWIPE_AGE, PhoneLink, find_adb
+from .cadence import FramingGate, STALE_AFTER
+from .gestures import CenterCalibration, Gestures, Lane, Lanes, Motion, Swipe, after_swipe, toward
 from .model import DEFAULT_MODEL, download_model
 from .skeleton import Point, draw_skeleton
 
-WINDOW = "Chase Meter"
+WINDOW = "Subway Surfers - Body Controller"
 DEFAULT_RESOLUTION = (1280, 720)
 
 
 @dataclass(frozen=True)
 class PoseFrame:
     points: tuple[Point, ...] = ()
-    cadence: PoseSample | None = None
     motion: Motion | None = None
 
 
@@ -47,9 +46,8 @@ def pose_frame(result, aspect: float) -> PoseFrame:
     torso = hypot((hip_x - shoulder_x) * aspect, hip_y - shoulder_y)
     if torso < 0.04 or hip_y <= shoulder_y:
         return PoseFrame(points)
-    cadence = PoseSample(*((landmarks[i].y - hip_y) / torso for i in (25, 26, 27, 28)))
     motion = Motion((0.5 - hip_x) * aspect, hip_y, landmarks[27].y, landmarks[28].y, torso)
-    return PoseFrame(points, cadence, motion)
+    return PoseFrame(points, motion)
 
 
 def mp_image(frame):
@@ -118,11 +116,12 @@ def check_camera(camera, base_options) -> None:
         detector.detect_async(mp_image(frame), int(monotonic() * 1000))
         if not received.wait(timeout=5):
             raise RuntimeError("The live pose detector did not return a result.")
-    hud(frame, Chase(), monotonic())
+    hud(frame)
     print(f"Camera and pose model are working ({frame.shape[1]}x{frame.shape[0]}).")
 
 
-def hud(frame, chase: Chase, now: float, points: tuple[Point, ...] = (),
+def hud(frame, pose: PoseFrame = PoseFrame(), lanes: Lanes | None = None, *,
+        message: str = "Press C, then stand still in the center.",
         phone: PhoneLink | None = None, detected: Swipe | None = None):
     camera_height, camera_width = frame.shape[:2]
     scale = min(max(1, 960 / camera_width), 1024 / camera_width, 540 / camera_height)
@@ -130,7 +129,15 @@ def hud(frame, chase: Chase, now: float, points: tuple[Point, ...] = (),
     if scale != 1:
         interpolation = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
         preview = cv2.resize(preview, None, fx=scale, fy=scale, interpolation=interpolation)
-    draw_skeleton(preview, points)
+    if lanes is not None:
+        # Convert the detector's frame-height units into mirrored preview pixels.
+        center = lanes.neutral.hip_x
+        boundary = Lanes.ENTER * lanes.neutral.torso
+        for offset in (-boundary, boundary):
+            x = round((0.5 + (center + offset) * camera_height / camera_width) * preview.shape[1])
+            if 0 < x < preview.shape[1]:
+                cv2.line(preview, (x, 0), (x, preview.shape[0]), (99, 110, 108), 1)
+    draw_skeleton(preview, pose.points)
     padding = max(0, 800 - preview.shape[1])
     canvas = cv2.copyMakeBorder(
         preview, 151, 50, padding // 2, padding - padding // 2,
@@ -138,50 +145,31 @@ def hud(frame, chase: Chase, now: float, points: tuple[Point, ...] = (),
     )
     height, width = canvas.shape[:2]
     font = cv2.FONT_HERSHEY_SIMPLEX
-    bar_color = (100, 220, 90) if chase.meter > 40 else (45, 80, 245)
-    phase = {
-        Phase.STAND: "CALIBRATION 1/2: STAND",
-        Phase.MARCH: "CALIBRATION 2/2: MARCH",
-    }.get(chase.phase, chase.phase.upper())
-    cv2.putText(canvas, f"CHASE {chase.meter:.0f}%  |  {phase}", (16, 29),
+    cv2.putText(canvas, "BODY CONTROLLER", (16, 29),
                 font, 0.70, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.rectangle(canvas, (16, 42), (width - 16, 57), (65, 65, 65), -1)
-    if chase.meter > 0:
-        cv2.rectangle(canvas, (16, 42), (16 + int((width - 32) * chase.meter / 100), 57),
-                      bar_color, -1)
-    pose_ok = chase.has_pose(now)
-    if not pose_ok:
-        pace = "Pace unavailable"
-    else:
-        pace = f"{chase.current_pace:.0f} steps/min  |  target {chase.target_pace:.0f}"
-    framing = "Tracking: full body" if pose_ok else "Tracking: show your head and both feet"
-    cv2.putText(canvas, f"{framing}  |  Camera {camera_width}x{camera_height}", (16, 85), font, 0.54,
+    framing = "Full body in view" if pose.motion is not None else "Show your head and both feet"
+    cv2.putText(canvas, f"{framing}  |  Camera {camera_width}x{camera_height}", (16, 55), font, 0.53,
                 (210, 210, 210), 1, cv2.LINE_AA)
-    message = chase.message
-    if chase.phase is Phase.STAND:
-        duration_left = max(0, STAND_SECONDS - (now - chase.phase_started))
-        message = f"{message} {duration_left:.0f}s"
-    cv2.putText(canvas, message, (16, 113), font, 0.61, (245, 245, 245), 1, cv2.LINE_AA)
-    step = chase.recent_step(now)
-    step_text = ("Left step", "Right step")[step] if step is not None else "Waiting for a step"
-    if chase.phase is Phase.MARCH:
-        detail = f"{step_text}  |  Steps seen: {chase.calibration_steps} (need {MIN_CALIBRATION_STEPS})"
-    elif chase.phase is Phase.LIVE and step is not None:
-        detail = f"{pace}  |  {step_text}"
-    else:
-        detail = pace
-    cv2.putText(canvas, detail, (16, 137), font, 0.55,
-                (150, 248, 177) if step is not None else (210, 210, 210), 1, cv2.LINE_AA)
+    cv2.putText(canvas, message, (16, 83), font, 0.56, (245, 245, 245), 1, cv2.LINE_AA)
+    column_width = (width - 48) // 3
+    for index, lane in enumerate(Lane):
+        x = 16 + index * (column_width + 8)
+        active = pose.motion is not None and lanes is not None and lanes.current is lane
+        cv2.rectangle(canvas, (x, 101), (x + column_width, 134),
+                      (112, 218, 112) if active else (55, 55, 55), -1)
+        label = f"{lane.name}  [YOU]" if active else lane.name
+        cv2.putText(canvas, label, (x + 12, 123), font, 0.55,
+                    (20, 33, 22) if active else (218, 218, 218), 1, cv2.LINE_AA)
     if phone is None:
         status = "DRY RUN | No phone input"
         if detected is not None:
             status += f" | Detected: {detected.upper()}"
-        controls = "C calibrate  |  SPACE pause/resume  |  Q quit"
+        controls = "C set center  |  SPACE pause/resume  |  Q quit"
     else:
         status = phone.status
         if phone.last_sent is not None:
             status += f" | Sent: {phone.last_sent.upper()}"
-        controls = "C calibrate  |  A arm/disarm  |  SPACE pause  |  Q quit"
+        controls = "C set center  |  A arm/disarm  |  SPACE pause  |  Q quit"
     cv2.putText(canvas, status, (16, height - 29), font, 0.55,
                 (150, 248, 177) if phone and phone.armed else (180, 214, 249), 1, cv2.LINE_AA)
     cv2.putText(canvas, controls, (16, height - 9), font, 0.53,
@@ -190,14 +178,19 @@ def hud(frame, chase: Chase, now: float, points: tuple[Point, ...] = (),
 
 
 def run_preview(camera, base_options, phone: PhoneLink | None, *, jump: bool) -> None:
-    chase = Chase()
     gate = FramingGate()
-    pending: str | None = None
+    arm_requested = False
+    calibration: CenterCalibration | None = None
     gestures: Gestures | None = None
-    neutral: list[Motion] = []
-    points: tuple[Point, ...] = ()
+    lanes: Lanes | None = None
+    game_lane = Lane.CENTER
+    pose = PoseFrame()
     last_pose = float("-inf")
+    last_good = float("-inf")
     detected: Swipe | None = None
+    pending_vertical: tuple[Swipe, float] | None = None
+    dry_paused = False
+    message = "Press C, then stand still in the center."
     latest = None
     lock = Lock()
 
@@ -221,102 +214,123 @@ def run_preview(camera, base_options, phone: PhoneLink | None, *, jump: bool) ->
                 with lock:
                     result, latest = latest, None
                 now = monotonic()
+                fresh_frame = result is not None and 0 <= now - result[1] <= STALE_AFTER
+                if fresh_frame and result is not None:
+                    pose, last_pose = result
+                    if pose.motion is not None:
+                        last_good = last_pose
+                tracked = pose.motion is not None and now - last_pose <= STALE_AFTER
+
                 if phone is not None:
                     was_armed = phone.armed
-                    phone.update()
+                    sent = phone.update()
+                    if sent is not None:
+                        game_lane = after_swipe(game_lane, sent)
                     if phone.armed and not was_armed:
-                        if not chase.has_pose(now) or gestures is None:
-                            phone.disarm("Full-body tracking is needed to arm.")
+                        if not tracked or pose.motion is None or lanes is None or not lanes.centered(pose.motion):
+                            phone.disarm("Stand upright in the center and press A to retry.")
                         else:
-                            gestures.reset()
-                            if chase.phase in (Phase.PAUSED, Phase.CAUGHT):
-                                chase.toggle(now)
-                    elif was_armed and not phone.armed and chase.phase is Phase.LIVE:
-                        chase.pause("Phone input lost. Bring the game back and press A.")
+                            game_lane = Lane.CENTER
+                            lanes.reset()
+                            if gestures is not None:
+                                gestures.reset()
+                            message = "Move between lanes. Squat to roll; jump to jump."
+                    elif was_armed and not phone.armed:
+                        message = "Put the runner back in the middle before re-arming."
+                    if phone.armed and not tracked and now > last_good + 1.2:
+                        phone.disarm("Tracking lost. Center yourself and the runner, then press A.")
+                        message = "Step back into view to resume."
 
-                action = None
-                if result is not None and 0 <= now - result[1] <= STALE_AFTER:
-                    pose, last_pose = result
-                    points = pose.points
-                    previous = chase.phase
-                    if previous is Phase.STAND and pose.motion is not None:
-                        neutral.append(pose.motion)
-                    chase.frame(pose.cadence, last_pose)
-                    if previous is Phase.STAND and chase.phase is Phase.MARCH and neutral:
-                        gestures = Gestures(Motion.baseline(neutral), jump=jump)
-                        neutral.clear()
-                    if previous is Phase.MARCH and chase.phase is Phase.LIVE and phone is not None:
-                        chase.pause("Calibration done. Start a game run, then press A.")
-                    if gestures is not None and pose.motion is not None and chase.phase is Phase.LIVE:
-                        if phone is None or phone.armed:
-                            action = gestures.observe(pose.motion, last_pose)
-                chase.advance(now)
-                if pending is not None:
-                    framing = gate.poll(now, chase.has_pose(now))
+                if calibration is not None:
+                    if now >= calibration.deadline:
+                        calibration = None
+                        message = "Press C and stand still with your head and feet in view."
+                    elif fresh_frame and pose.motion is not None:
+                        center = calibration.observe(pose.motion, last_pose)
+                        if center is not None:
+                            calibration = None
+                            lanes, gestures = Lanes(center), Gestures(center, jump=jump)
+                            game_lane = Lane.CENTER
+                            message = ("Start a centered game run, press A, then step back."
+                                       if phone else "Ready. Try left, center, right, squat, or jump.")
+
+                if arm_requested:
+                    centered = tracked and pose.motion is not None and lanes is not None and lanes.centered(pose.motion)
+                    framing = gate.poll(now, centered)
                     if framing == "ready":
-                        if pending == "calibrate":
-                            chase.calibrate(now)
-                        elif phone is not None:
+                        if phone is not None:
                             phone.toggle(now)
-                            chase.message = "Confirm the game run is active."
-                        pending = None
+                        arm_requested = False
                     elif framing == "expired":
-                        key_name = "C" if pending == "calibrate" else "A"
-                        chase.message = f"Full body not detected. Press {key_name} to try again."
-                        pending = None
+                        message = "Center position not detected. Press A to try again."
+                        arm_requested = False
                     else:
-                        chase.message = "Step back into frame."
-                if not chase.has_pose(now) and gestures is not None:
-                    gestures.reset()
+                        message = "Step back and stand in your calibrated center."
+
+                if not tracked:
+                    pending_vertical = None
+                    if gestures is not None:
+                        gestures.reset()
+                    if lanes is not None:
+                        lanes.suspend()
+
+                lateral = None
+                active = phone.armed if phone is not None else not dry_paused
+                if tracked and fresh_frame and pose.motion is not None and lanes is not None:
+                    selected = lanes.observe(pose.motion, last_pose)
+                    if active and gestures is not None:
+                        vertical = gestures.observe(pose.motion, last_pose)
+                        if vertical is not None:
+                            pending_vertical = (vertical, last_pose)
+                        if lanes.settled:
+                            lateral = toward(game_lane, selected)
+                if pending_vertical is not None and (
+                    not active or now - pending_vertical[1] > MAX_SWIPE_AGE
+                ):
+                    pending_vertical = None
+                action = pending_vertical or ((lateral, last_pose) if lateral is not None else None)
+                if action is not None:
+                    swipe, captured = action
+                    if phone is None:
+                        game_lane = after_swipe(game_lane, swipe)
+                        detected = swipe
+                        pending_vertical = None
+                    elif phone.send(swipe, captured, now):
+                        pending_vertical = None
                 if phone is not None:
-                    if phone.armed and chase.phase is not Phase.LIVE:
-                        phone.disarm("Disarmed. Press A with an active game run.")
-                        if chase.phase is Phase.CAUGHT:
-                            chase.message = "Caught! Start a new phone run and press A."
-                    if action is not None and chase.phase is Phase.LIVE and chase.has_pose(now):
-                        phone.send(action, last_pose, now)
                     phone.monitor(now)
-                elif action is not None and chase.phase is Phase.LIVE:
-                    detected = action
-                cv2.imshow(WINDOW, hud(frame, chase, now,
-                                       points if now - last_pose <= STALE_AFTER else (),
-                                       phone, detected))
+                cv2.imshow(WINDOW, hud(frame, pose if now - last_pose <= STALE_AFTER else PoseFrame(),
+                                       lanes, message=message, phone=phone, detected=detected))
                 key = cv2.waitKey(1) & 0xFF
                 if key in (27, ord("q"), ord("Q")) or cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                     break
                 if key in (ord("c"), ord("C")):
-                    chase = Chase()
-                    gestures = detected = None
-                    neutral.clear()
+                    gestures = lanes = detected = pending_vertical = None
+                    arm_requested = dry_paused = False
                     if phone is not None:
                         phone.disarm("Disarmed during calibration.")
-                    pending = "calibrate"
-                    gate.start(now)
+                    calibration = CenterCalibration(now)
+                    message = "Step back and stand still in the center for one second."
                 elif key == ord(" "):
-                    pending = None
+                    arm_requested = False
+                    pending_vertical = None
+                    if gestures is not None:
+                        gestures.reset()
                     if phone is None:
-                        chase.toggle(now)
-                        if chase.phase is Phase.READY:
-                            chase.message = "Press C to calibrate."
-                        if gestures is not None:
-                            gestures.reset()
+                        dry_paused = not dry_paused
+                        message = "Paused. Press SPACE to resume." if dry_paused else "Preview resumed."
                     else:
-                        phone.disarm("Paused. Press A with an active game run.")
-                        if chase.phase is Phase.LIVE:
-                            chase.pause("Paused. Press A to resume.")
+                        phone.disarm("Paused. Center yourself and the runner, then press A.")
                 elif key in (ord("a"), ord("A")) and phone is not None:
-                    if pending == "arm" or phone.armed or phone.arming:
-                        pending = None
-                        phone.disarm("Disarmed. Press A with an active game run to arm.")
-                        if chase.phase is Phase.LIVE:
-                            chase.pause("Disarmed. Press A to resume.")
-                        else:
-                            chase.message = "Disarmed. Press A to resume."
-                    elif gestures is not None and chase.phase in (Phase.PAUSED, Phase.CAUGHT):
-                        pending = "arm"
+                    if arm_requested or phone.armed or phone.arming:
+                        arm_requested = False
+                        pending_vertical = None
+                        phone.disarm("Disarmed. Center yourself and the runner, then press A.")
+                    elif lanes is not None:
+                        arm_requested = True
                         gate.start(now)
                     else:
-                        phone.status = "Finish calibration before arming."
+                        phone.status = "Press C to set your center before arming."
     finally:
         cv2.destroyAllWindows()
 

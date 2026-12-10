@@ -115,7 +115,7 @@ class PhoneLink:
     def __init__(self, android: Android):
         self.android = android
         self.armed = False
-        self.status = "USB ready. Start a game run, then press A."
+        self.status = "USB ready. Start a centered run and press A after calibration."
         self.last_sent: Swipe | None = None
         self._executor = ThreadPoolExecutor(max_workers=1)
         self._pending: Future | None = None
@@ -155,7 +155,7 @@ class PhoneLink:
         if self._pending is not None:
             self._pending.cancel()
 
-    def update(self) -> None:
+    def update(self) -> Swipe | None:
         pending = self._pending
         if pending is None or not pending.done():
             return
@@ -174,10 +174,14 @@ class PhoneLink:
             self.status = "ARMED | A disarms"
         elif kind == "swipe":
             self.last_sent = gesture
+            return gesture
+        return None
 
-    def send(self, gesture: Swipe, captured: float, now: float) -> None:
+    def send(self, gesture: Swipe, captured: float, now: float) -> bool:
         if self.armed and self._pending is None and 0 <= now - captured <= MAX_SWIPE_AGE:
             self._submit("swipe", now, gesture)
+            return True
+        return False
 
     def monitor(self, now: float) -> None:
         if self.armed and self._pending is None and now - self._last_request >= 1.5:

@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from workout_controller.android import Android, PhoneLink, screen_size, select_device
-from workout_controller.gestures import Gestures, Motion, Swipe
+from workout_controller.gestures import CenterCalibration, Gestures, Lane, Lanes, Motion, Swipe, after_swipe, toward
 
 STANDING = Motion(0.0, 0.53, 0.87, 0.87, 0.20)
 
@@ -24,19 +24,18 @@ class GestureTests(unittest.TestCase):
                 actions.append(action)
         return actions
 
-    def test_sidestep_fires_once_and_rearms_at_new_position(self):
-        self.feed(STANDING, 10)
-        left = replace(STANDING, hip_x=-0.11)
-        actions = self.feed(replace(STANDING, hip_x=-0.04)) + self.feed(left, 15)
-        self.assertEqual(actions, [Swipe.LEFT])
-        actions = self.feed(replace(STANDING, hip_x=-0.06)) + self.feed(STANDING, 15)
-        self.assertEqual(actions, [Swipe.RIGHT])
-
     def test_duck_fires_on_descent_only(self):
         self.feed(STANDING, 10)
         self.assertEqual(self.feed(replace(STANDING, hip_y=0.61), 20), [Swipe.DOWN])
         self.assertEqual(self.feed(STANDING, 14), [])
         self.assertEqual(self.feed(replace(STANDING, hip_y=0.61), 15), [Swipe.DOWN])
+
+    def test_slow_squat_counts_without_having_to_drop_fast(self):
+        self.feed(STANDING, 5)
+        detected = []
+        for i in range(1, 21):
+            detected += self.feed(replace(STANDING, hip_y=0.53 + 0.004 * i))
+        self.assertEqual(detected, [Swipe.DOWN])
 
     def test_jump_fires_once_without_misreading_landing_as_duck(self):
         self.feed(STANDING, 10)
@@ -62,6 +61,49 @@ class GestureTests(unittest.TestCase):
         self.feed(STANDING, 10)
         self.frame += 20
         self.assertEqual(self.feed(replace(STANDING, hip_x=0.25), 6), [])
+
+
+class LaneTests(unittest.TestCase):
+    def test_center_calibration_only_needs_a_steady_standing_pose(self):
+        calibration = CenterCalibration(0)
+        for i in range(10):
+            self.assertIsNone(calibration.observe(STANDING, i / 10))
+        self.assertEqual(calibration.observe(STANDING, 1.0), STANDING)
+
+    def test_calibration_restarts_when_player_changes_position(self):
+        calibration = CenterCalibration(0)
+        calibration.observe(STANDING, 0)
+        for index in range(1, 11):
+            self.assertIsNone(calibration.observe(STANDING, index / 12))
+        shifted = replace(STANDING, hip_x=0.12)
+        self.assertIsNone(calibration.observe(shifted, 0.9))
+        for index in range(1, 10):
+            self.assertIsNone(calibration.observe(shifted, 0.9 + index / 10))
+        self.assertEqual(calibration.observe(shifted, 1.9), shifted)
+
+    def test_three_lanes_hysteresis_and_recenter(self):
+        lanes = Lanes(STANDING)
+        self.assertEqual(lanes.observe(replace(STANDING, hip_x=-0.12), 0.0), Lane.CENTER)
+        self.assertEqual(lanes.observe(replace(STANDING, hip_x=-0.12), 0.08), Lane.LEFT)
+        self.assertEqual(lanes.observe(replace(STANDING, hip_x=-0.08), 0.2), Lane.LEFT)
+        self.assertEqual(lanes.observe(replace(STANDING, hip_x=-0.08), 0.3), Lane.LEFT)
+        self.assertEqual(lanes.observe(STANDING, 0.4), Lane.LEFT)
+        self.assertEqual(lanes.observe(STANDING, 0.5), Lane.CENTER)
+        self.assertEqual(lanes.observe(replace(STANDING, hip_x=0.12), 0.6), Lane.CENTER)
+        self.assertEqual(lanes.observe(replace(STANDING, hip_x=0.12), 0.7), Lane.RIGHT)
+        self.assertTrue(lanes.centered(STANDING))
+        self.assertFalse(lanes.centered(replace(STANDING, hip_y=0.62)))
+
+    def test_crossing_two_lanes_advances_only_one_confirmed_swipe_at_a_time(self):
+        estimated = Lane.LEFT
+        swipe = toward(estimated, Lane.RIGHT)
+        self.assertEqual(swipe, Swipe.RIGHT)
+        estimated = after_swipe(estimated, swipe)
+        self.assertEqual(estimated, Lane.CENTER)
+        self.assertEqual(toward(estimated, Lane.RIGHT), Swipe.RIGHT)
+        self.assertEqual(toward(estimated, Lane.LEFT), Swipe.LEFT)  # Player changed direction.
+        self.assertIsNone(toward(estimated, Lane.CENTER))
+        self.assertEqual(after_swipe(estimated, Swipe.DOWN), estimated)
 
 
 class AndroidTests(unittest.TestCase):
@@ -133,7 +175,8 @@ class LinkTests(unittest.TestCase):
         self.link.send(Swipe.DOWN, 0.6, 0.62)  # Previous swipe still pending.
         self.assertEqual(len(self.executor.jobs), 1)
         self.executor.complete()
-        self.link.update()
+        self.assertEqual(self.link.update(), Swipe.LEFT)
+        self.assertIsNone(self.link.update())
         self.android.swipe.assert_called_once_with(Swipe.LEFT)
         self.assertEqual(self.link.last_sent, Swipe.LEFT)
 

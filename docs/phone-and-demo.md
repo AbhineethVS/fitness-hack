@@ -37,16 +37,15 @@ If `adb devices -l` is empty, check the data cable and USB port. `unauthorized` 
 
 ## 2. Stage the laptop and game
 
-- Place the laptop so the webcam can see the player's head through feet during both a march and a lateral step. Check that the player is still in frame while ducking.
-- As an optional presentation step, use [scrcpy](https://github.com/Genymobile/scrcpy) to mirror the same phone next to the laptop's Chase Meter. If mirroring fails, use the phone screen directly; mirroring isn't how control signals are delivered.
-- Open the game, then run `.\.venv\Scripts\python.exe -m workout_controller --phone` in PowerShell from the project directory. Verify the skeleton is aligned and calibrate with **C**. Use the same command without `--phone` for optional dry-run diagnostics.
-- Let calibration finish before starting a game. Start the phone run manually, then press **A** in the controller window to arm. A successful swipe is shown as `Sent` in the HUD; verify the action on the phone itself. Use **A** or **Space** to disarm before returning to menus. The controller checks Android foreground focus, but cannot distinguish a live run from a menu inside Subway Surfers.
+- Place the laptop so the webcam can see the player's head through feet in all three zones. Check that the player is still in frame while squatting and jumping.
+- As an optional presentation step, use [scrcpy](https://github.com/Genymobile/scrcpy) to mirror the phone next to the HUD. If mirroring fails, use the phone screen directly.
+- Open the game, then run `.\.venv\Scripts\python.exe -m workout_controller --phone` from the project directory. Press **C**, step back, and stand in the center for about a second. Omit `--phone` for dry-run.
+- Start the game with the runner in the middle. Press **A** and step back into the calibrated center. The HUD shows `Sent` after a swipe; verify the action on the phone. Disarm with **A** or **Space** before returning to menus. The foreground check cannot tell gameplay from a menu inside Subway Surfers.
 
 ## 3. Live demo
 
-1. **Start a real run.** Show the game alongside the Chase Meter, then take your hands away from the phone.
-2. **Make a real dodge.** Sidestep or duck and show the runner visibly respond.
-3. **Show the workout mechanic.** March hands-free until the meter is steady. Stop past the grace period so it drops, then resume until it recovers. Do this early in the run where the game is easiest.
-4. **Name the boundary.** “The phone handles the game. This meter is our workout challenge.” If showing round end or rest, point out that it disarms the controller but does not stop or change the stock game.
+1. **Start a real run.** Show the game alongside the skeleton preview, center both the runner and yourself, and arm.
+2. **Show all three lanes.** Move left, return to center, then move right. Verify the lane on the phone, not just the HUD highlight.
+3. **Show both vertical gestures.** Squat while the runner is grounded to show a roll; then jump.
 
-If the stock game crashes before the stop/resume moment, disarm, restart the game, and explicitly arm again. If mirroring fails, show the phone directly. If USB fails, use **labeled dry-run** to show live CV and the Chase Meter without claiming the phone is being controlled. If the webcam fails, a labeled recording of a previously verified run is a better fallback than presenting keyboard inputs as live CV.
+If the stock game crashes or the game lane and body lane get out of sync, disarm, center the runner and yourself, and explicitly arm again. If USB fails, use **labeled dry-run** without claiming the phone is being controlled.

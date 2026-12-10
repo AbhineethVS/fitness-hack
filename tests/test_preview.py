@@ -31,7 +31,7 @@ class PreviewTests(unittest.TestCase):
         for width, height in ((1280, 720), (640, 480)):
             with self.subTest(width=width, height=height):
                 frame = np.full((height, width, 3), 100, dtype=np.uint8)
-                canvas = app.hud(frame, app.Chase(), 0)
+                canvas = app.hud(frame)
                 self.assertGreaterEqual(canvas.shape[1], 800)
                 self.assertLessEqual(canvas.shape[0], 741)
                 self.assertEqual(canvas[151, canvas.shape[1] // 2, 0], 100)
