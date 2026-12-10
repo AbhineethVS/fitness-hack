@@ -29,7 +29,7 @@ Connect and unlock the Android phone, accept USB debugging, and open Subway Surf
 .\.venv\Scripts\python.exe -m workout_controller --phone
 ```
 
-1. With the laptop preview focused, press **C**, then step back until your whole body and its skeleton are visible. Stand still for two seconds, then march comfortably for eight seconds.
+1. With the laptop preview focused, press **C**, then step back until your whole body and its skeleton are visible. Stand still until the header switches to **MARCH**, then march comfortably in place. The HUD shows each detected footstep and its count. Calibration normally takes eight seconds of marching and gives you extra time if you start slowly.
 2. When calibration finishes, the meter waits. Start a game run on the phone, then press **A** on the laptop and step back into frame to arm. Side-step left/right to switch lanes, duck to roll, and jump to jump. March in place for the meter; normal marching should not send swipes.
 3. Use **A** to disarm, **Space** to pause, or **Q** to quit. Disarm before returning to the game's menus. If tracking or USB is lost, fix it, start or resume a phone run, and press **A** again. The app can verify the game is in front, but not whether it's in a run or on a menu.
 
@@ -41,9 +41,11 @@ Use `--no-jump` if marching bounce causes false jumps, `--serial` to select amon
 .\.venv\Scripts\python.exe -m workout_controller
 ```
 
-Press **C**, then step back until your full body is visible. Stand still for two seconds, then march at a comfortable pace for eight seconds. When the meter starts, march, stop until it drains, and resume to bring it back up. **Space** pauses or resumes; **Q** quits. If the wrong camera opens, add `--camera 1`. Use `--check-camera` for a one-frame camera and model check without a preview window.
+Press **C**, then step back until your full body is visible. Stand still until the header switches to **MARCH**. Keep both feet in view and lift them one at a time; the HUD shows which steps count. When the meter starts, march, stop until it drains, and resume to bring it back up. **Space** pauses or resumes; **Q** quits.
 
-The preview needs no phone and shows the last detected gesture without sending it. It processes frames locally and does not save them. Run the independent cadence, gesture, and input-gating tests with `py -m unittest discover -s tests -v`.
+The app requests `1280x720` at launch, and the HUD shows the actual camera resolution. If the wrong camera opens, try `--camera 1`. On a slow camera, try `--resolution 640x480`. Use `--check-camera` for a one-frame camera and model check without a preview window.
+
+The preview needs no phone and shows the last detected gesture without sending it. It processes frames locally and does not save them. Run the automated tests with `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`.
 
 ## Project docs
 

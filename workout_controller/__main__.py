@@ -12,12 +12,13 @@ import cv2
 import mediapipe as mp
 
 from .android import Android, PhoneLink, find_adb
-from .cadence import Chase, FramingGate, MARCH_SECONDS, Phase, PoseSample, STALE_AFTER, STAND_SECONDS
+from .cadence import Chase, FramingGate, MIN_CALIBRATION_STEPS, Phase, PoseSample, STALE_AFTER, STAND_SECONDS
 from .gestures import Gestures, Motion, Swipe
 from .model import DEFAULT_MODEL, download_model
 from .skeleton import Point, draw_skeleton
 
 WINDOW = "Chase Meter"
+DEFAULT_RESOLUTION = (1280, 720)
 
 
 @dataclass(frozen=True)
@@ -52,22 +53,44 @@ def pose_frame(result, aspect: float) -> PoseFrame:
 
 
 def mp_image(frame):
+    height, width = frame.shape[:2]
+    scale = min(1.0, 960 / max(width, height))
+    if scale < 1:
+        frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     return mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
 
 
-def open_camera(index: int):
-    # DirectShow avoids slow Media Foundation negotiation on some Windows webcams.
-    backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY
-    camera = cv2.VideoCapture(index, backend)
-    if not camera.isOpened() and backend != cv2.CAP_ANY:
-        camera.release()
-        camera = cv2.VideoCapture(index)
-    if not camera.isOpened():
-        camera.release()
-        raise RuntimeError(f"Could not open camera {index}. Check camera access or try --camera 1.")
-    camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    return camera
+def resolution(value: str) -> tuple[int, int]:
+    try:
+        width, height = (int(value) for value in value.lower().split("x"))
+        if width < 320 or height < 240:
+            raise ValueError
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("Enter a camera size like 1280x720 or 640x480.") from error
+    return width, height
+
+
+def open_camera(index: int, requested: tuple[int, int]):
+    backends = (cv2.CAP_DSHOW, cv2.CAP_MSMF) if os.name == "nt" else (cv2.CAP_ANY,)
+    modes = (requested,) if requested == (640, 480) else (requested, (640, 480))
+    for backend in backends:
+        for width, height in modes:
+            camera = cv2.VideoCapture(index, backend)
+            if not camera.isOpened():
+                camera.release()
+                break
+            if backend == cv2.CAP_DSHOW and width >= 1280:
+                camera.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            camera.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+            camera.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+            camera.set(cv2.CAP_PROP_FPS, 30)
+            okay, frame = camera.read()
+            if okay and frame is not None:
+                return camera
+            camera.release()
+    raise RuntimeError(
+        f"Could not read camera {index}. Close other camera apps or try --camera 1."
+    )
 
 
 def live_detector(base_options, callback):
@@ -101,17 +124,27 @@ def check_camera(camera, base_options) -> None:
 
 def hud(frame, chase: Chase, now: float, points: tuple[Point, ...] = (),
         phone: PhoneLink | None = None, detected: Swipe | None = None):
+    camera_height, camera_width = frame.shape[:2]
+    scale = min(max(1, 960 / camera_width), 1024 / camera_width, 540 / camera_height)
     preview = cv2.flip(frame, 1)
-    if preview.shape[1] < 800:
-        scale = 800 / preview.shape[1]
-        preview = cv2.resize(preview, None, fx=scale, fy=scale)
+    if scale != 1:
+        interpolation = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+        preview = cv2.resize(preview, None, fx=scale, fy=scale, interpolation=interpolation)
     draw_skeleton(preview, points)
-    canvas = cv2.copyMakeBorder(preview, 136, 50, 0, 0, cv2.BORDER_CONSTANT, value=(24, 24, 24))
+    padding = max(0, 800 - preview.shape[1])
+    canvas = cv2.copyMakeBorder(
+        preview, 151, 50, padding // 2, padding - padding // 2,
+        cv2.BORDER_CONSTANT, value=(24, 24, 24),
+    )
     height, width = canvas.shape[:2]
     font = cv2.FONT_HERSHEY_SIMPLEX
     bar_color = (100, 220, 90) if chase.meter > 40 else (45, 80, 245)
-    cv2.putText(canvas, f"CHASE {chase.meter:.0f}% | {chase.phase.upper()}", (16, 29),
-                font, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+    phase = {
+        Phase.STAND: "CALIBRATION 1/2: STAND",
+        Phase.MARCH: "CALIBRATION 2/2: MARCH",
+    }.get(chase.phase, chase.phase.upper())
+    cv2.putText(canvas, f"CHASE {chase.meter:.0f}%  |  {phase}", (16, 29),
+                font, 0.70, (255, 255, 255), 2, cv2.LINE_AA)
     cv2.rectangle(canvas, (16, 42), (width - 16, 57), (65, 65, 65), -1)
     if chase.meter > 0:
         cv2.rectangle(canvas, (16, 42), (16 + int((width - 32) * chase.meter / 100), 57),
@@ -121,17 +154,24 @@ def hud(frame, chase: Chase, now: float, points: tuple[Point, ...] = (),
         pace = "Pace unavailable"
     else:
         pace = f"{chase.current_pace:.0f} steps/min  |  target {chase.target_pace:.0f}"
-    framing = "Full body visible" if pose_ok else "Show head, hips, knees, and feet"
-    cv2.putText(canvas, f"{pace}  |  {framing}", (16, 85), font, 0.54,
+    framing = "Tracking: full body" if pose_ok else "Tracking: show your head and both feet"
+    cv2.putText(canvas, f"{framing}  |  Camera {camera_width}x{camera_height}", (16, 85), font, 0.54,
                 (210, 210, 210), 1, cv2.LINE_AA)
     message = chase.message
-    if chase.phase in (Phase.STAND, Phase.MARCH):
-        length = STAND_SECONDS if chase.phase is Phase.STAND else MARCH_SECONDS
-        duration_left = max(0, length - (now - chase.phase_started))
+    if chase.phase is Phase.STAND:
+        duration_left = max(0, STAND_SECONDS - (now - chase.phase_started))
         message = f"{message} {duration_left:.0f}s"
-        if chase.phase is Phase.MARCH:
-            message += f"  ({chase.calibration_steps} steps)"
-    cv2.putText(canvas, message, (16, 114), font, 0.61, (245, 245, 245), 1, cv2.LINE_AA)
+    cv2.putText(canvas, message, (16, 113), font, 0.61, (245, 245, 245), 1, cv2.LINE_AA)
+    step = chase.recent_step(now)
+    step_text = ("Left step", "Right step")[step] if step is not None else "Waiting for a step"
+    if chase.phase is Phase.MARCH:
+        detail = f"{step_text}  |  Steps seen: {chase.calibration_steps} (need {MIN_CALIBRATION_STEPS})"
+    elif chase.phase is Phase.LIVE and step is not None:
+        detail = f"{pace}  |  {step_text}"
+    else:
+        detail = pace
+    cv2.putText(canvas, detail, (16, 137), font, 0.55,
+                (150, 248, 177) if step is not None else (210, 210, 210), 1, cv2.LINE_AA)
     if phone is None:
         status = "DRY RUN | No phone input"
         if detected is not None:
@@ -284,6 +324,8 @@ def run_preview(camera, base_options, phone: PhoneLink | None, *, jump: bool) ->
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera", type=int, default=0, help="Camera index (default: 0)")
+    parser.add_argument("--resolution", type=resolution, default=DEFAULT_RESOLUTION,
+                        help="Requested webcam size (default: 1280x720)")
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL, help="Path to the pose .task file")
     parser.add_argument("--adb", help="Path to the ADB executable (normally detected automatically)")
     parser.add_argument("--serial", help="Device serial if more than one device is connected")
@@ -310,7 +352,7 @@ def main() -> None:
         if not args.model.is_file():
             parser.exit(1, "Pose model missing. Run again with --download-model first.\n")
         base_options = mp.tasks.BaseOptions(model_asset_path=str(args.model))
-        camera = open_camera(args.camera)
+        camera = open_camera(args.camera, args.resolution)
         try:
             if args.check_camera:
                 check_camera(camera, base_options)

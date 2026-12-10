@@ -1,11 +1,13 @@
 import unittest
 
-from workout_controller.cadence import Chase, FramingGate, Phase, PoseSample, Strides
+from workout_controller.cadence import Chase, FramingGate, MAX_MARCH_SECONDS, Phase, PoseSample, Strides
 
 STANDING = PoseSample(0.7, 0.7, 1.6, 1.6)
 LEFT = PoseSample(0.4, 0.7, 1.4, 1.6)
 RIGHT = PoseSample(0.7, 0.4, 1.6, 1.4)
 BOTH = PoseSample(0.4, 0.4, 1.4, 1.4)
+SMALL_LEFT = PoseSample(0.62, 0.7, 1.555, 1.6)
+SMALL_RIGHT = PoseSample(0.7, 0.62, 1.6, 1.555)
 
 
 class Fixture:
@@ -24,10 +26,10 @@ class Fixture:
             self.chase.frame(sample, self.now)
             self.chase.advance(self.now)
 
-    def march(self, cycles=1):
+    def march(self, cycles=1, lifts=(LEFT, RIGHT), hold=0.25):
         for _ in range(cycles):
-            for sample in (LEFT, STANDING, RIGHT, STANDING):
-                self.feed(sample, 0.25)
+            for sample in (lifts[0], STANDING, lifts[1], STANDING):
+                self.feed(sample, hold)
 
     def calibrate(self):
         self.chase.calibrate(self.now)
@@ -38,11 +40,28 @@ class Fixture:
 class StrideTests(unittest.TestCase):
     def test_requires_release_and_alternation(self):
         steps = Strides(STANDING)
-        self.assertTrue(steps.observe(LEFT, 0.0))
+        self.assertFalse(steps.observe(LEFT, 0.0))
+        self.assertTrue(steps.observe(LEFT, 0.05))
         self.assertFalse(steps.observe(LEFT, 0.3))
         self.assertFalse(steps.observe(STANDING, 0.4))
         self.assertFalse(steps.observe(LEFT, 0.5))
-        self.assertTrue(steps.observe(RIGHT, 0.8))
+        self.assertFalse(steps.observe(RIGHT, 0.8))
+        self.assertTrue(steps.observe(RIGHT, 0.85))
+
+    def test_single_frame_spike_is_not_a_step(self):
+        steps = Strides(STANDING)
+        self.assertFalse(steps.observe(LEFT, 0.0))
+        self.assertFalse(steps.observe(STANDING, 0.05))
+        self.assertFalse(steps.observe(RIGHT, 0.1))
+        self.assertFalse(steps.observe(STANDING, 0.15))
+        self.assertEqual(steps.pace(0.2), 0)
+
+    def test_knee_motion_without_foot_lift_is_not_counted(self):
+        steps = Strides(STANDING)
+        for i in range(10):
+            lean = PoseSample(0.62, 0.7, 1.6, 1.6) if i % 2 else PoseSample(0.7, 0.62, 1.6, 1.6)
+            self.assertFalse(steps.observe(lean, i * 0.3))
+            self.assertFalse(steps.observe(lean, i * 0.3 + 0.06))
 
     def test_double_leg_motion_is_not_cadence(self):
         steps = Strides(STANDING)
@@ -53,9 +72,10 @@ class StrideTests(unittest.TestCase):
 
     def test_old_steps_expire(self):
         steps = Strides(STANDING)
-        self.assertTrue(steps.observe(LEFT, 0.0))
+        self.assertFalse(steps.observe(LEFT, 0.0))
+        self.assertTrue(steps.observe(LEFT, 0.05))
         self.assertGreater(steps.pace(0.5), 0)
-        self.assertEqual(steps.pace(2.5), 0)
+        self.assertEqual(steps.pace(2.55), 0)
 
 
 class FramingGateTests(unittest.TestCase):
@@ -80,9 +100,34 @@ class ChaseTests(unittest.TestCase):
     def test_calibration_needs_movement(self):
         rig = Fixture()
         rig.chase.calibrate(rig.now)
-        rig.feed(STANDING, 2.0 + 8.0)
+        rig.feed(STANDING, 2.0 + MAX_MARCH_SECONDS)
         self.assertEqual(rig.chase.phase, Phase.READY)
-        self.assertIn("Too few", rig.chase.message)
+        self.assertIn("Not enough", rig.chase.message)
+
+    def test_small_foot_lifts_calibrate_without_high_knees(self):
+        rig = Fixture()
+        rig.chase.calibrate(rig.now)
+        rig.feed(STANDING, 2.0)
+        rig.march(8, (SMALL_LEFT, SMALL_RIGHT))
+        self.assertEqual(rig.chase.phase, Phase.LIVE)
+        self.assertAlmostEqual(rig.chase.target_pace, 96.0)
+
+    def test_slow_start_gets_more_time_and_uses_actual_rhythm(self):
+        rig = Fixture()
+        rig.chase.calibrate(rig.now)
+        rig.feed(STANDING, 2.0 + 8.0)
+        self.assertEqual(rig.chase.phase, Phase.MARCH)
+        rig.march(4, (SMALL_LEFT, SMALL_RIGHT), hold=0.5)
+        self.assertEqual(rig.chase.phase, Phase.LIVE)
+        self.assertAlmostEqual(rig.chase.target_pace, 48.0)
+
+    def test_one_side_repeatedly_does_not_finish_calibration(self):
+        rig = Fixture()
+        rig.chase.calibrate(rig.now)
+        rig.feed(STANDING, 2.0)
+        rig.march(8, (SMALL_LEFT, SMALL_LEFT))
+        self.assertEqual(rig.chase.calibration_steps, 1)
+        self.assertEqual(rig.chase.phase, Phase.MARCH)
 
     def test_three_march_stop_resume_trials(self):
         rig = Fixture()
